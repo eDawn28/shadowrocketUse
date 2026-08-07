@@ -26,6 +26,8 @@ FLClash 脚本覆写：
 
 这些配置不会内置机场订阅 URL。它们会通过名称引用已经导入 Shadowrocket 的节点订阅，然后应用 AI、流媒体、Telegram、Netflix、TikTok、Apple、Microsoft、国内流量和最终兜底的分流分组。
 
+为避免上游 Claude 规则集未及时收录新域名，三份 Shadowrocket 配置和三份 FLClash 脚本都会在远程 Claude 规则集之前显式将 `claude.com`、`claudeusercontent.com` 交给 AI 分组处理。
+
 国内小程序和媒体流量会放在代理规则之前并强制走 `DIRECT`，包括微信 / 腾讯、支付宝、抖音、Bilibili、爱奇艺、优酷、腾讯视频、网易云音乐及其常见 CDN 域名。
 
 ## 广告拦截说明

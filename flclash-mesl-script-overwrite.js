@@ -39,6 +39,8 @@ const RULES = [
   "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
   "RULE-SET,Advertising,REJECT",
   "RULE-SET,OpenAI,🤖 AI",
+  "DOMAIN-SUFFIX,claude.com,🤖 AI",
+  "DOMAIN-SUFFIX,claudeusercontent.com,🤖 AI",
   "RULE-SET,Claude,🤖 AI",
   "RULE-SET,Gemini,🤖 AI",
   "RULE-SET,Copilot,🤖 AI",

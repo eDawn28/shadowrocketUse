@@ -50,6 +50,8 @@ const RULES = [
   "DOMAIN-SUFFIX,vscode.blob.core.windows.net,Microsoft",
   "RULE-SET,Advertising,REJECT",
   "RULE-SET,OpenAI,AI Suite",
+  "DOMAIN-SUFFIX,claude.com,AI Suite",
+  "DOMAIN-SUFFIX,claudeusercontent.com,AI Suite",
   "RULE-SET,Claude,AI Suite",
   "RULE-SET,Gemini,AI Suite",
   "RULE-SET,Copilot,AI Suite",
