@@ -52,19 +52,19 @@ iOS Shadowrocket 配置采用保守广告拦截策略：在局域网直连规则
 
 模块内已放置微信、支付宝、银联支付相关白名单，并且没有对微信、支付宝、小程序支付相关域名开启 MITM。不要自行添加 `qq.com`、`tencent.com`、`alipay.com`、`alicdn.com` 这类过宽的拦截规则，否则容易影响小程序、登录或支付。
 
-## TikTok 地区测试模块
+## TikTok 地区分流模块
 
-`ios-tiktok-*-shadowrocket.module` 是可选测试模块，用来把 TikTok 相关域名导向主配置里的 `TikTok` 分组，并加入对应地区的 `URL Rewrite` 和 TikTok 专用 `MITM`。
+`ios-tiktok-*-shadowrocket.module` 将 TikTok 的视频和 API 请求导向主配置里的 `TikTok` 分组。v2.0.0 移除了旧版请求重写和 HTTPS 解密设置，并加入 `tiktokv.us`、`tiktokv.eu` 等地区域名。地区入口对应节点选择提示，分流规则相同。
 
-这些模块不是主配置的一部分，需要在 Shadowrocket 的模块页面单独添加并启用。每次只启用一个 TikTok 地区模块，并在主配置的 `TikTok` 分组里选择同地区节点：
+在小火箭停用旧版「TikTok 地区测试」模块，导入下列一个新版，在主配置的 `TikTok` 分组保留原节点复测。模块本身无需 HTTPS 解密或证书。日常使用时，在 `TikTok` 分组选择对应地区的节点。
 
-- TW：`https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-tiktok-tw-shadowrocket.module`
-- US：`https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-tiktok-us-shadowrocket.module`
-- JP：`https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-tiktok-jp-shadowrocket.module`
-- KR：`https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-tiktok-kr-shadowrocket.module`
-- SG：`https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-tiktok-sg-shadowrocket.module`
+- [台湾 TW](https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-tiktok-tw-shadowrocket.module?v=2.0.0)
+- [美国 US](https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-tiktok-us-shadowrocket.module?v=2.0.0)
+- [日本 JP](https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-tiktok-jp-shadowrocket.module?v=2.0.0)
+- [韩国 KR](https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-tiktok-kr-shadowrocket.module?v=2.0.0)
+- [新加坡 SG](https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-tiktok-sg-shadowrocket.module?v=2.0.0)
 
-注意：启用前需要安装并信任 Shadowrocket 证书。测试 TikTok 时，如果 GitHub、YouTube 或其他正常分流异常，优先关闭这个模块，主配置应保持稳定可用。
+如果视频能播、评论仍打不开，在「数据 → 代理」开启日志，点评论后查看新增域名是否命中 `TikTok` 分组，以及是否显示 `REJECT`、`MITM` 或连接错误。需要核对旧版地区参数时，可查看 [旧版模块](https://github.com/eDawn28/shadowrocketUse/tree/964c2ebeefa7b4a511c2be4d63efe9aedbb07c6e#tiktok-地区测试模块)。
 
 ## YouTube 双语字幕模块
 
