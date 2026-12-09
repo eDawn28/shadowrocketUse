@@ -68,7 +68,7 @@ iOS Shadowrocket 配置采用保守广告拦截策略：在局域网直连规则
 
 ## YouTube 双语字幕模块
 
-`ios-youtube-bilingual-shadowrocket.module` 使用仓库里的 `ios-youtube-bilingual-shadowrocket.js`，在 YouTube 官方 iPhone App 的字幕中同时显示原文和简体中文。脚本只处理 `www.youtube.com/api/timedtext`，用 YouTube 自己的翻译字幕与原文按时间配对，支持 JSON3 和 XML，无需额外的翻译账号或 API 密钥。
+`ios-youtube-bilingual-shadowrocket.module` 使用仓库里的 `ios-youtube-bilingual-shadowrocket.js`，在 YouTube 官方 iPhone App 的字幕中同时显示原文和简体中文。脚本只处理 `www.youtube.com/api/timedtext`，用 YouTube 自己的翻译字幕与原文按时间配对，支持 JSON3、XML 和 WebVTT，无需额外的翻译账号或 API 密钥。
 
 [小火箭模块导入地址](https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-youtube-bilingual-shadowrocket.module)
 
@@ -76,7 +76,7 @@ iOS Shadowrocket 配置采用保守广告拦截策略：在局域网直连规则
 
 **视频或直播没有原文字幕轨时**，需要用语音识别生成字幕。可在 iOS 27 及以上用 [Hearvia](https://apps.apple.com/us/app/hearvia/id6823200947) 的免费本机模式，在 YouTube App 上方显示双语浮窗。每次开始新的跨 App 音频会话时，需确认系统共享。也可以在 iOS 26 及以上用 [Miruyaku 的内置浏览器](https://bbintroduction.com/zh-Hans/apps/miruyaku/use/translate-youtube/) 打开 YouTube 链接，免费从声音生成双语字幕。
 
-排查时先确认原文 CC 可以显示，再查小火箭脚本日志中的 `ClashCloud YouTube 字幕`。维护时运行 `node --test tests/ios-youtube-bilingual-shadowrocket.test.js` 检查字幕合成和失败回退。
+只有原文时，可在小火箭「数据 → 代理」开启日志，换一个有 CC 的视频，检查 `timedtext` 条目是否标有 `MITM`。如果已经解密，再看脚本日志中 `ClashCloud YouTube 字幕` 的处理结果。维护时运行 `node --test tests/ios-youtube-bilingual-shadowrocket.test.js` 检查字幕合成和失败回退。
 
 ## Shadowrocket 使用方式
 

@@ -47,6 +47,9 @@ function captionFormat(body) {
   if (/^(?:<\?xml[^>]*\?>\s*)?<(?:timedtext|transcript)(?:\s|>)/.test(start)) {
     return "xml";
   }
+  if (/^WEBVTT(?:\s|$)/.test(start)) {
+    return "vtt";
+  }
   return null;
 }
 
@@ -106,8 +109,8 @@ function xmlCueTime(tag, attributes) {
   return Math.round(Number(start[1]) * (tag === "p" ? 1 : 1000));
 }
 
-function xmlCaptionText(body) {
-  // 保留 XML 实体，避免把译文中的尖括号、& 等符号写成标记。
+function stripCaptionMarkup(body) {
+  // 保留转义实体，避免把译文中的尖括号、& 等符号写成标记。
   return body.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
 }
 
@@ -115,11 +118,11 @@ function mergeXmlCaptions(original, translated) {
   const cuePattern = /(<(p|text)\b([^>]*)>)([\s\S]*?)(<\/\2\s*>)/g;
   const translations = new Map();
   for (const [, , tag, attributes, body] of translated.matchAll(cuePattern)) {
-    addCue(translations, xmlCueTime(tag, attributes), xmlCaptionText(body));
+    addCue(translations, xmlCueTime(tag, attributes), stripCaptionMarkup(body));
   }
 
   const merged = original.replace(cuePattern, (cue, open, tag, attributes, body, close) => {
-    const text = xmlCaptionText(body);
+    const text = stripCaptionMarkup(body);
     if (!text) {
       return cue;
     }
@@ -129,13 +132,51 @@ function mergeXmlCaptions(original, translated) {
   return merged === original ? null : merged;
 }
 
+function getVttCue(block) {
+  if (/^(?:WEBVTT|NOTE|STYLE|REGION)(?:\s|$)/.test(block)) {
+    return null;
+  }
+  const cue = /^(?:[^\r\n]+\r?\n)?((?:\d{2,}:)?\d{2}:\d{2}\.\d{3})[ \t]+-->[^\r\n]*(\r?\n)([\s\S]*)$/.exec(block);
+  if (!cue) {
+    return null;
+  }
+  const seconds = cue[1].split(":").reduce((time, part) => time * 60 + Number(part), 0);
+  return { time: Math.round(seconds * 1000), newline: cue[2], text: stripCaptionMarkup(cue[3]) };
+}
+
+function mergeVttCaptions(original, translated) {
+  const separator = /((?:\r?\n[ \t]*){2,})/;
+  const translations = new Map();
+  for (const block of translated.split(separator)) {
+    const cue = getVttCue(block);
+    if (cue) {
+      addCue(translations, cue.time, cue.text);
+    }
+  }
+
+  const merged = original.split(separator).map((block) => {
+    const cue = getVttCue(block);
+    if (!cue?.text) {
+      return block;
+    }
+    const translation = translations.get(cue.time)?.shift();
+    if (!translation || translation === cue.text) {
+      return block;
+    }
+    const trailing = block.endsWith(cue.newline) ? cue.newline : "";
+    const content = trailing ? block.slice(0, -trailing.length) : block;
+    return `${content}${cue.newline}${translation}${trailing}`;
+  }).join("");
+  return merged === original ? null : merged;
+}
+
+const mergers = { json3: mergeJsonCaptions, xml: mergeXmlCaptions, vtt: mergeVttCaptions };
+
 function handleResponse() {
   const originalBody = $response.body;
   const requestHeaders = $request.headers || {};
   const request = getCaptionRequest($request.url, requestHeaders);
-  const format = captionFormat(originalBody);
-  const status = statusCode($response);
-  if (!request || !format || (status !== null && (status < 200 || status >= 300))) {
+  if (!request) {
     $done({});
     return;
   }
@@ -158,10 +199,19 @@ function handleResponse() {
     if (deadline !== undefined) {
       clearTimeout(deadline);
     }
-    if (reason) {
-      console.log(`ClashCloud YouTube 字幕：${reason}，保留播放器原字幕`);
-    }
+    console.log(`ClashCloud YouTube 字幕：${reason ? `${reason}，保留播放器原字幕` : "已合成双语字幕"}`);
     $done(body ? { body } : {});
+  }
+
+  const status = statusCode($response);
+  if (status !== null && (status < 200 || status >= 300)) {
+    finish(null, `播放器字幕响应 HTTP ${status}`);
+    return;
+  }
+  const format = captionFormat(originalBody);
+  if (!format) {
+    finish(null, "已命中字幕请求，但响应为空或格式不支持");
+    return;
   }
 
   if (typeof setTimeout === "function") {
@@ -186,7 +236,7 @@ function handleResponse() {
       const target = request.isTranslation ? originalBody : otherBody;
       try {
         // 只按相同的起始时间配对，跳过无法确认对应关系的字幕。
-        const merged = format === "json3" ? mergeJsonCaptions(source, target) : mergeXmlCaptions(source, target);
+        const merged = mergers[format](source, target);
         finish(merged, merged ? null : "没有可合成的字幕行");
       } catch {
         finish(null, "字幕内容解析失败");

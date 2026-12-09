@@ -1,9 +1,11 @@
 #!name=ClashCloud YouTube 双语字幕
 #!desc=在 YouTube 原生字幕中同时显示原文和简体中文。首次开启 CC 后，沿用 YouTube 的字幕开关。
 #!category=ClashCloud
+#!version=1.1.0
 
 [Script]
-ClashCloud YouTube 双语字幕 = type=http-response,pattern=^https:\/\/www\.youtube\.com\/api\/timedtext\?,requires-body=1,max-size=2097152,timeout=8,engine=jsc,script-path=https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-youtube-bilingual-shadowrocket.js
+ClashCloud YouTube 双语字幕 = type=http-response,pattern=^https:\/\/www\.youtube\.com\/api\/timedtext\?,requires-body=1,max-size=2097152,timeout=8,engine=jsc,script-path=https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-youtube-bilingual-shadowrocket.js?v=1.1.0
 
 [MITM]
+enable = true
 hostname = %APPEND% www.youtube.com

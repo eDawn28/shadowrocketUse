@@ -12,6 +12,7 @@ const translatedXml = '<timedtext><body><p d="1200" t="1000"><s>汤姆 &amp; 山
 function run({ url = endpoint, body = originalXml, alternate = translatedXml, status = 200, headers = {} } = {}) {
   const requests = [];
   const results = [];
+  const messages = [];
   let respond;
   let expire;
 
@@ -20,7 +21,7 @@ function run({ url = endpoint, body = originalXml, alternate = translatedXml, st
     $response: { status: 200, body },
     $httpClient: { get(options, callback) { requests.push(options); respond = callback; } },
     $done(result) { results.push(result.body); },
-    console: { log() {} },
+    console: { log(message) { messages.push(message); } },
     setTimeout(callback) { expire = callback; return 1; },
     clearTimeout() {},
   });
@@ -28,6 +29,7 @@ function run({ url = endpoint, body = originalXml, alternate = translatedXml, st
   return {
     requests,
     results,
+    messages,
     respond: () => respond(null, { status }, alternate),
     expire: () => expire(),
   };
@@ -71,6 +73,25 @@ test("JSON3 只配对时间一致的对白，并保留原来的词级时间", ()
   result.respond();
   body.events[0].segs.push({ utf8: "\n你好" });
   assert.deepEqual(JSON.parse(result.results[0]), body);
+});
+
+test("WebVTT 保留字幕编号、时间、排版参数和备注", () => {
+  const body = [
+    "WEBVTT", "", "NOTE 来源", "", "1", "00:00:01.200 --> 00:00:02.200 align:start", "<c>Hi</c>",
+    "", "00:03.000 --> 00:04.000", "Bye", "",
+  ].join("\r\n");
+  const alternate = ["WEBVTT", "", "00:01.200 --> 00:02.200", "你好", ""].join("\n");
+  const result = run({ body, alternate });
+  result.respond();
+  assert.deepEqual(result.results, [body.replace("<c>Hi</c>", "<c>Hi</c>\r\n你好")]);
+  assert.match(result.messages[0], /已合成双语字幕/);
+});
+
+test("有字幕请求但响应格式不支持时，记录可诊断的结果", () => {
+  const result = run({ body: "<html>Bad request</html>" });
+  assert.equal(result.requests.length, 0);
+  assert.deepEqual(result.results, [undefined]);
+  assert.match(result.messages[0], /已命中字幕请求，但响应为空或格式不支持/);
 });
 
 test("收到内部配对请求、已有中文原文或用户选择其他语言时原样放行", () => {
