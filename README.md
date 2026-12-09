@@ -70,19 +70,13 @@ iOS Shadowrocket 配置采用保守广告拦截策略：在局域网直连规则
 
 `ios-youtube-bilingual-shadowrocket.module` 使用仓库里的 `ios-youtube-bilingual-shadowrocket.js`，在 YouTube 官方 iPhone App 的字幕中同时显示原文和简体中文。脚本只处理 `www.youtube.com/api/timedtext`，用 YouTube 自己的翻译字幕与原文按时间配对，支持 JSON3 和 XML，无需额外的翻译账号或 API 密钥。
 
-小火箭模块地址
+[小火箭模块导入地址](https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-youtube-bilingual-shadowrocket.module)
 
-```text
-https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-youtube-bilingual-shadowrocket.module
-```
+当前配置需开启 HTTPS 解密，iPhone 需信任小火箭证书。模块启用后，YouTube 播放器开启原文 CC 即可使用，自动生成的原文字幕也适用。同一时间启用一个 YouTube 双语字幕模块即可。
 
-1. 在小火箭打开「配置 → 模块 → ＋」，粘贴上方地址并下载。模块会从同一仓库加载字幕脚本。
-2. 在「配置 → 模块」启用本模块。测试时先停用其他 YouTube 双语字幕模块，避免两个脚本同时改写同一条字幕。当前配置需启用 HTTPS 解密，iPhone 需信任小火箭证书。
-3. 在 YouTube 选一段有「英语（自动生成）」的视频，开启原文字幕。确认出现原文和简体中文后，换一段有字幕的视频检查 YouTube 是否继续沿用已开启的 CC。小火箭保持连接即可，观看时无需屏幕共享或快捷指令。
+**视频或直播没有原文字幕轨时**，需要用语音识别生成字幕。可在 iOS 27 及以上用 [Hearvia](https://apps.apple.com/us/app/hearvia/id6823200947) 的免费本机模式，在 YouTube App 上方显示双语浮窗。每次开始新的跨 App 音频会话时，需确认系统共享。也可以在 iOS 26 及以上用 [Miruyaku 的内置浏览器](https://bbintroduction.com/zh-Hans/apps/miruyaku/use/translate-youtube/) 打开 YouTube 链接，免费从声音生成双语字幕。
 
-直播和普通视频都需要 YouTube 提供原语字幕轨。如果播放器没有字幕轨，模块没有可供翻译的文本。翻译请求失败、响应格式变化或时间无法匹配时，脚本保留播放器收到的字幕。排查时先确认原文 CC 可以显示，再看小火箭脚本日志中的 `ClashCloud YouTube 字幕`；日志不记录字幕内容或请求地址。
-
-维护时运行 `node --test tests/ios-youtube-bilingual-shadowrocket.test.js`，检查字幕合成、异常回退和重复请求处理。测试使用模拟响应，iPhone 客户端兼容性需要真机复核。
+排查时先确认原文 CC 可以显示，再查小火箭脚本日志中的 `ClashCloud YouTube 字幕`。维护时运行 `node --test tests/ios-youtube-bilingual-shadowrocket.test.js` 检查字幕合成和失败回退。
 
 ## Shadowrocket 使用方式
 
