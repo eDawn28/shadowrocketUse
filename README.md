@@ -68,7 +68,7 @@ iOS Shadowrocket 配置采用保守广告拦截策略：在局域网直连规则
 
 ## YouTube 双语字幕模块
 
-`ios-youtube-bilingual-shadowrocket.module` 使用仓库里的 `ios-youtube-bilingual-shadowrocket.js`，在 YouTube 官方 iPhone App 的字幕中同时显示原文和简体中文。脚本只处理 `www.youtube.com/api/timedtext`，用 YouTube 自己的翻译字幕与原文按时间配对，支持 JSON3、XML 和 WebVTT，无需额外的翻译账号或 API 密钥。
+`ios-youtube-bilingual-shadowrocket.module` 在 YouTube 官方 iPhone App 的字幕中同时显示原文和简体中文，支持 JSON3、XML 和 WebVTT。模块优先合成 YouTube 的原文和译文。取不到译文时，将已有字幕文本和语种发送到 Google 翻译的公开接口重新翻译。无需额外的账号或 API 密钥。备用翻译每次字幕响应最多并行 3 批，脚本总等待限时 4.5 秒，未能及时翻译的段落继续显示原文。
 
 [小火箭模块导入地址](https://raw.githubusercontent.com/eDawn28/shadowrocketUse/main/ios-youtube-bilingual-shadowrocket.module)
 

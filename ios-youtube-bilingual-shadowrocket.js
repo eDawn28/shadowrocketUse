@@ -1,6 +1,10 @@
 const TARGET_LANGUAGE = "zh-Hans";
 const FETCH_HEADER = "X-ClashCloud-Caption-Fetch";
 const CAPTION_URL = /^https:\/\/www\.youtube\.com\/api\/timedtext\?([^#]+)$/;
+const TRANSLATE_URL = "https://translate.googleapis.com/translate_a/t?client=gtx&tl=zh-CN";
+const CAPTION_TIMEOUT_MS = 4500;
+const NATIVE_TIMEOUT_MS = 1500;
+const MAX_TEXT_BATCHES = 3;
 
 function getHeader(headers, name) {
   const key = Object.keys(headers).find((header) => header.toLowerCase() === name.toLowerCase());
@@ -27,7 +31,8 @@ function getCaptionRequest(url, headers) {
   const otherUrl = translation
     ? url.slice(0, url.indexOf("?") + 1) + query.filter((part) => part !== translation).join("&")
     : `${url}&tlang=${TARGET_LANGUAGE}`;
-  return { otherUrl, isTranslation: Boolean(translation) };
+  const sourceLanguage = /^lang=([a-z]{2,3})(?:[-_][a-z0-9-]+)?$/i.exec(language)?.[1].toLowerCase() || "auto";
+  return { otherUrl, isTranslation: Boolean(translation), sourceLanguage };
 }
 
 function statusCode(response) {
@@ -67,22 +72,14 @@ function captionText(segments) {
   return segments.map((segment) => segment.utf8 || "").join("");
 }
 
-function mergeJsonCaptions(original, translated) {
-  const source = JSON.parse(original);
-  const target = JSON.parse(translated);
-  if (!Array.isArray(source.events) || !Array.isArray(target.events)) {
+function mapJsonCaptions(original, translate) {
+  const track = JSON.parse(original);
+  if (!Array.isArray(track.events)) {
     return null;
   }
 
-  const translations = new Map();
-  for (const event of target.events) {
-    if (Array.isArray(event?.segs)) {
-      addCue(translations, event.tStartMs, captionText(event.segs));
-    }
-  }
-
   let changed = false;
-  for (const event of source.events) {
+  for (const event of track.events) {
     if (!Array.isArray(event?.segs)) {
       continue;
     }
@@ -90,13 +87,13 @@ function mergeJsonCaptions(original, translated) {
     if (!text.trim()) {
       continue;
     }
-    const translation = translations.get(event.tStartMs)?.shift();
+    const translation = translate(event.tStartMs, text.trim());
     if (translation && translation !== text.trim()) {
       event.segs.push({ utf8: `${text.endsWith("\n") ? "" : "\n"}${translation}` });
       changed = true;
     }
   }
-  return changed ? JSON.stringify(source) : null;
+  return changed ? JSON.stringify(track) : null;
 }
 
 function xmlCueTime(tag, attributes) {
@@ -114,19 +111,14 @@ function stripCaptionMarkup(body) {
   return body.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
 }
 
-function mergeXmlCaptions(original, translated) {
+function mapXmlCaptions(original, translate) {
   const cuePattern = /(<(p|text)\b([^>]*)>)([\s\S]*?)(<\/\2\s*>)/g;
-  const translations = new Map();
-  for (const [, , tag, attributes, body] of translated.matchAll(cuePattern)) {
-    addCue(translations, xmlCueTime(tag, attributes), stripCaptionMarkup(body));
-  }
-
   const merged = original.replace(cuePattern, (cue, open, tag, attributes, body, close) => {
     const text = stripCaptionMarkup(body);
     if (!text) {
       return cue;
     }
-    const translation = translations.get(xmlCueTime(tag, attributes))?.shift();
+    const translation = translate(xmlCueTime(tag, attributes), text);
     return translation && translation !== text ? `${open}${body}\n${translation}${close}` : cue;
   });
   return merged === original ? null : merged;
@@ -144,22 +136,14 @@ function getVttCue(block) {
   return { time: Math.round(seconds * 1000), newline: cue[2], text: stripCaptionMarkup(cue[3]) };
 }
 
-function mergeVttCaptions(original, translated) {
+function mapVttCaptions(original, translate) {
   const separator = /((?:\r?\n[ \t]*){2,})/;
-  const translations = new Map();
-  for (const block of translated.split(separator)) {
-    const cue = getVttCue(block);
-    if (cue) {
-      addCue(translations, cue.time, cue.text);
-    }
-  }
-
   const merged = original.split(separator).map((block) => {
     const cue = getVttCue(block);
     if (!cue?.text) {
       return block;
     }
-    const translation = translations.get(cue.time)?.shift();
+    const translation = translate(cue.time, cue.text);
     if (!translation || translation === cue.text) {
       return block;
     }
@@ -170,7 +154,87 @@ function mergeVttCaptions(original, translated) {
   return merged === original ? null : merged;
 }
 
-const mergers = { json3: mergeJsonCaptions, xml: mergeXmlCaptions, vtt: mergeVttCaptions };
+const captionMappers = { json3: mapJsonCaptions, xml: mapXmlCaptions, vtt: mapVttCaptions };
+
+function mergeNativeCaptions(original, translated, mapCaptions) {
+  const translations = new Map();
+  mapCaptions(translated, (time, text) => addCue(translations, time, text));
+  // 只按相同的起始时间配对，跳过无法确认对应关系的字幕。
+  return mapCaptions(original, (time) => translations.get(time)?.shift());
+}
+
+function decodeCaptionText(text) {
+  const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", lrm: "", rlm: "" };
+  return text.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp|lrm|rlm);/gi, (raw, body) => {
+    if (body[0] !== "#") {
+      return entities[body.toLowerCase()];
+    }
+    const number = body[1].toLowerCase() === "x" ? Number.parseInt(body.slice(2), 16) : Number(body.slice(1));
+    return number > 0 && number <= 0x10ffff ? String.fromCodePoint(number) : raw;
+  });
+}
+
+function escapeCaptionText(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function getTextBatches(original, mapCaptions, plainText) {
+  const texts = new Set();
+  mapCaptions(original, (_time, text) => { texts.add(plainText(text)); });
+
+  const batches = [];
+  let batch = [];
+  let chars = 0;
+  // 限制一次字幕响应会发出的请求量，未处理的部分仍可显示原文。
+  for (const text of texts) {
+    if (!text || text.length > 4000) {
+      continue;
+    }
+    if (batch.length === 80 || chars + text.length > 4000) {
+      batches.push(batch);
+      if (batches.length === MAX_TEXT_BATCHES) {
+        return batches;
+      }
+      batch = [];
+      chars = 0;
+    }
+    batch.push(text);
+    chars += text.length;
+  }
+  if (batch.length) {
+    batches.push(batch);
+  }
+  return batches;
+}
+
+function requestTextTranslation(batch, language, callback) {
+  const body = batch.map((text) => `q=${encodeURIComponent(text)}`).join("&");
+  $httpClient.post({
+    url: `${TRANSLATE_URL}&sl=${language}`,
+    headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+    body,
+    timeout: 3,
+  }, (error, response, data) => {
+    const status = response ? statusCode(response) : null;
+    if (error || !response || (status !== null && status !== 200)) {
+      callback(null, status === null ? "请求失败" : `HTTP ${status}`);
+      return;
+    }
+    let values;
+    try {
+      values = JSON.parse(data);
+    } catch {
+      callback(null, "响应解析失败");
+      return;
+    }
+    if (!Array.isArray(values) || values.length !== batch.length) {
+      callback(null, "返回数量不一致");
+      return;
+    }
+    // 源语言使用 auto 时，每项额外包含检测到的语言。
+    callback(values.map((value) => Array.isArray(value) ? value[0] : value));
+  });
+}
 
 function handleResponse() {
   const originalBody = $response.body;
@@ -191,7 +255,10 @@ function handleResponse() {
 
   let finished = false;
   let deadline;
-  function finish(body, reason) {
+  let nativeDeadline;
+  let waitingForNative = true;
+  let finishTextTranslation;
+  function finish(body, message) {
     if (finished) {
       return;
     }
@@ -199,7 +266,10 @@ function handleResponse() {
     if (deadline !== undefined) {
       clearTimeout(deadline);
     }
-    console.log(`ClashCloud YouTube 字幕：${reason ? `${reason}，保留播放器原字幕` : "已合成双语字幕"}`);
+    if (nativeDeadline !== undefined) {
+      clearTimeout(nativeDeadline);
+    }
+    console.log(`ClashCloud YouTube 字幕：${message}${body ? "" : "，保留播放器原字幕"}`);
     $done(body ? { body } : {});
   }
 
@@ -214,36 +284,116 @@ function handleResponse() {
     return;
   }
 
+  const mapCaptions = captionMappers[format];
+  function fallback(reason) {
+    if (finished || !waitingForNative) {
+      return;
+    }
+    waitingForNative = false;
+    if (nativeDeadline !== undefined) {
+      clearTimeout(nativeDeadline);
+    }
+    // 手动选择了中文时，手头的响应已经是中文，避免再次翻译译文。
+    if (request.isTranslation) {
+      finish(null, reason);
+      return;
+    }
+
+    const plainText = format === "json3" ? (text) => text : decodeCaptionText;
+    let batches;
+    try {
+      batches = getTextBatches(originalBody, mapCaptions, plainText);
+    } catch {
+      finish(null, "原文字幕解析失败，无法备用翻译");
+      return;
+    }
+    if (!batches.length) {
+      finish(null, "原文没有可翻译的字幕行");
+      return;
+    }
+
+    let remaining = batches.length;
+    let lastError;
+    const translations = new Map();
+    finishTextTranslation = () => {
+      const merged = mapCaptions(originalBody, (_time, text) => {
+        const translation = translations.get(plainText(text));
+        return translation && (format === "json3" ? translation : escapeCaptionText(translation));
+      });
+      const result = merged ? "已用 Google 备用翻译合成双语字幕" : `备用翻译${lastError || "无可用结果"}`;
+      finish(merged, `${reason}，${result}`);
+    };
+
+    for (const batch of batches) {
+      const collect = (values, error) => {
+        if (finished) {
+          return;
+        }
+        if (values) {
+          values.forEach((value, index) => {
+            if (typeof value === "string") {
+              const text = value.replace(/\s+/g, " ").trim();
+              if (text && text !== batch[index]) {
+                translations.set(batch[index], text);
+              }
+            }
+          });
+        } else {
+          lastError = error;
+        }
+        remaining -= 1;
+        if (!remaining) {
+          finishTextTranslation();
+        }
+      };
+      try {
+        requestTextTranslation(batch, request.sourceLanguage, collect);
+      } catch {
+        collect(null, "无法发起请求");
+      }
+    }
+  }
+
   if (typeof setTimeout === "function") {
-    deadline = setTimeout(() => finish(null, "配对字幕请求超时"), 4500);
+    deadline = setTimeout(() => {
+      if (finishTextTranslation) {
+        finishTextTranslation();
+      } else {
+        finish(null, "配对字幕请求超时");
+      }
+    }, CAPTION_TIMEOUT_MS);
+    nativeDeadline = setTimeout(() => fallback("YouTube 配对字幕请求超时"), NATIVE_TIMEOUT_MS);
   }
   try {
-    $httpClient.get({ url: request.otherUrl, headers, timeout: 4 }, (error, response, otherBody) => {
-      if (finished) {
+    $httpClient.get({ url: request.otherUrl, headers, timeout: 2 }, (error, response, otherBody) => {
+      if (finished || !waitingForNative) {
         return;
       }
       const status = response ? statusCode(response) : null;
       if (error || !response || (status !== null && (status < 200 || status >= 300))) {
-        finish(null, status === null ? "配对字幕请求失败" : `配对字幕请求失败，HTTP ${status}`);
+        fallback(status === null ? "YouTube 配对字幕请求失败" : `YouTube 配对字幕请求 HTTP ${status}`);
         return;
       }
       if (captionFormat(otherBody) !== format) {
-        finish(null, "配对字幕格式不一致");
+        fallback("YouTube 配对字幕格式不一致");
         return;
       }
 
       const source = request.isTranslation ? otherBody : originalBody;
       const target = request.isTranslation ? originalBody : otherBody;
       try {
-        // 只按相同的起始时间配对，跳过无法确认对应关系的字幕。
-        const merged = mergers[format](source, target);
-        finish(merged, merged ? null : "没有可合成的字幕行");
+        const merged = mergeNativeCaptions(source, target, mapCaptions);
+        if (merged) {
+          finish(merged, "已合成双语字幕");
+          return;
+        }
+        fallback("YouTube 字幕没有匹配的双语行");
       } catch {
-        finish(null, "字幕内容解析失败");
+        fallback("YouTube 配对字幕解析失败");
       }
     });
   } catch {
-    finish(null, "无法发起配对字幕请求");
+    fallback("无法发起 YouTube 配对字幕请求");
   }
 }
 
