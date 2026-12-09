@@ -74,6 +74,10 @@ iOS Shadowrocket 配置采用保守广告拦截策略：在局域网直连规则
 
 当前配置需开启 HTTPS 解密，iPhone 需信任小火箭证书。模块启用后，YouTube 播放器开启原文 CC 即可使用，自动生成的原文字幕也适用。同一时间启用一个 YouTube 双语字幕模块即可。
 
+原文在上，简体中文在下。同一段对白中的固定换行会合并，YouTube 播放器按屏幕宽度自动折行。可在 iPhone 的「设置 → 无障碍 → 字幕与隐藏式字幕 → 样式」调整文字大小和背景。
+
+模块将 `www.youtube.com` 加入 HTTPS 解密域名清单，脚本只改写 `/api/timedtext` 字幕响应。实际解密范围由当前配置和已启用模块的域名清单共同决定。希望打开 YouTube 就有双语字幕时，可以保持模块和解密开启。
+
 **视频或直播没有原文字幕轨时**，需要用语音识别生成字幕。可在 iOS 27 及以上用 [Hearvia](https://apps.apple.com/us/app/hearvia/id6823200947) 的免费本机模式，在 YouTube App 上方显示双语浮窗。每次开始新的跨 App 音频会话时，需确认系统共享。也可以在 iOS 26 及以上用 [Miruyaku 的内置浏览器](https://bbintroduction.com/zh-Hans/apps/miruyaku/use/translate-youtube/) 打开 YouTube 链接，免费从声音生成双语字幕。
 
 只有原文时，可在小火箭「数据 → 代理」开启日志，换一个有 CC 的视频，检查 `timedtext` 条目是否标有 `MITM`。如果已经解密，再看脚本日志中 `ClashCloud YouTube 字幕` 的处理结果。维护时运行 `node --test tests/ios-youtube-bilingual-shadowrocket.test.js` 检查字幕合成和失败回退。

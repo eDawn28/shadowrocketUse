@@ -96,6 +96,55 @@ test("WebVTT 保留字幕编号、时间、排版参数和备注", () => {
   assert.match(result.messages[0], /已合成双语字幕/);
 });
 
+test("JSON3 合并同段对白的换行并保留说话人分行和逐词时间", () => {
+  const events = [
+    { tStartMs: 100, dDurationMs: 1200, segs: [
+      { utf8: "And then", tOffsetMs: 0 },
+      { utf8: "\r\n" },
+      { utf8: "another idea appears.", tOffsetMs: 300 },
+    ] },
+    { tStartMs: 1500, segs: [{ utf8: "- Ready?\n- Ready." }] },
+    { tStartMs: 2500, wWinId: 1, aAppend: 1, segs: [{ utf8: "\n" }] },
+  ];
+  const translated = { events: [
+    { tStartMs: 100, segs: [{ utf8: "然后\n又有了个新点子。" }] },
+    { tStartMs: 1500, segs: [{ utf8: "准备好了吗？准备好了。" }] },
+  ] };
+  const result = run({ body: JSON.stringify({ events }), alternate: JSON.stringify(translated) });
+  result.respond();
+  const merged = JSON.parse(result.results[0]).events;
+  events[0].segs[1].utf8 = " ";
+  events[0].segs.push({ utf8: "\n然后又有了个新点子。" });
+  events[1].segs.push({ utf8: "\n准备好了吗？准备好了。" });
+  assert.deepEqual(merged, events);
+  assert.equal(result.translateCalls.length, 0);
+});
+
+test("备用翻译也会合并 XML 固定换行，并保留分词标签和排版信息", () => {
+  const body = '<timedtext><body><p t="1000" d="1200" wp="2"><s t="0">Try one</s><br/><s t="300">thing &amp; see.</s></p></body></timedtext>';
+  const result = run({ body, status: 529 });
+  result.respond();
+  assert.equal(new URLSearchParams(result.translateCalls[0].options.body).get("q"), "Try one thing & see.");
+  result.translate(["先试一件事，\n看看结果。"]);
+  assert.deepEqual(result.results, [body.replace("<br/>", " ").replace("</p>", "\n先试一件事，看看结果。</p>")]);
+});
+
+test("WebVTT 合并普通硬换行并保留说话人标记、未匹配字幕和 CRLF", () => {
+  const body = [
+    "WEBVTT", "", "00:01.000 --> 00:02.000 align:start", "<c>Next line</c>", "wraps here.", "",
+    "00:02.000 --> 00:03.000", "<v Alex>Hi</v>", "<v Sam>Hey</v>", "",
+    "00:03.000 --> 00:04.000", "Only", "original", "",
+  ].join("\r\n");
+  const alternate = [
+    "WEBVTT", "", "00:01.000 --> 00:02.000", "下一行。", "", "00:02.000 --> 00:03.000", "你好。", "",
+  ].join("\n");
+  const result = run({ body, alternate });
+  result.respond();
+  assert.deepEqual(result.results, [body
+    .replace("</c>\r\nwraps here.", "</c> wraps here.\r\n下一行。")
+    .replace("<v Sam>Hey</v>", "<v Sam>Hey</v>\r\n你好。")]);
+});
+
 test("有字幕请求但响应格式不支持时，记录可诊断的结果", () => {
   const result = run({ body: "<html>Bad request</html>" });
   assert.equal(result.requests.length, 0);

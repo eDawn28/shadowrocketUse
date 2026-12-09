@@ -72,6 +72,25 @@ function captionText(segments) {
   return segments.map((segment) => segment.utf8 || "").join("");
 }
 
+function normalizeCaptionText(text) {
+  return joinCaptionLines(text).replace(/\s+/g, " ").trim();
+}
+
+function canReflowCaption(text) {
+  // 保留带说话人符号、音效或歌词标记的原文分行。
+  return /[\r\n]/.test(text) && !/^[ \t]*(?:[-–—][ \t]|>>|&gt;&gt;|\[|[♪♫])/m.test(text);
+}
+
+function joinCaptionLines(text) {
+  // 中日文在连续文字或全角标点之间换行时，合并后无需补空格。
+  const unspacedCharacter = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}、。！？…；：，（）「」『』]/u;
+  return text.replace(/[ \t]*[\r\n]+[ \t\r\n]*/g, (lineBreak, offset) => {
+    const before = text[offset - 1] || "";
+    const after = text[offset + lineBreak.length] || "";
+    return unspacedCharacter.test(before) && unspacedCharacter.test(after) ? "" : " ";
+  });
+}
+
 function mapJsonCaptions(original, translate) {
   const track = JSON.parse(original);
   if (!Array.isArray(track.events)) {
@@ -83,15 +102,25 @@ function mapJsonCaptions(original, translate) {
     if (!Array.isArray(event?.segs)) {
       continue;
     }
-    const text = captionText(event.segs);
-    if (!text.trim()) {
+    const originalText = captionText(event.segs);
+    const text = normalizeCaptionText(originalText);
+    if (!text) {
       continue;
     }
-    const translation = translate(event.tStartMs, text.trim());
-    if (translation && translation !== text.trim()) {
-      event.segs.push({ utf8: `${text.endsWith("\n") ? "" : "\n"}${translation}` });
-      changed = true;
+    const translation = translate(event.tStartMs, text);
+    if (!translation || translation === text) {
+      continue;
     }
+    if (canReflowCaption(originalText)) {
+      for (const segment of event.segs) {
+        if (typeof segment.utf8 === "string") {
+          segment.utf8 = joinCaptionLines(segment.utf8);
+        }
+      }
+    }
+    const separator = captionText(event.segs).endsWith("\n") ? "" : "\n";
+    event.segs.push({ utf8: `${separator}${translation}` });
+    changed = true;
   }
   return changed ? JSON.stringify(track) : null;
 }
@@ -106,20 +135,33 @@ function xmlCueTime(tag, attributes) {
   return Math.round(Number(start[1]) * (tag === "p" ? 1 : 1000));
 }
 
-function stripCaptionMarkup(body) {
+function captionMarkupLines(body) {
   // 保留转义实体，避免把译文中的尖括号、& 等符号写成标记。
-  return body.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+  return body.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, "");
+}
+
+function reflowCaptionMarkup(body, lines) {
+  if (!canReflowCaption(lines) || /<v[ \t]/i.test(body)) {
+    return body;
+  }
+  return body.replace(/<[^>]*>|[^<]+/g, (part) => {
+    if (/^<br\s*\/?>$/i.test(part)) {
+      return " ";
+    }
+    return part.startsWith("<") ? part : joinCaptionLines(part);
+  });
 }
 
 function mapXmlCaptions(original, translate) {
   const cuePattern = /(<(p|text)\b([^>]*)>)([\s\S]*?)(<\/\2\s*>)/g;
   const merged = original.replace(cuePattern, (cue, open, tag, attributes, body, close) => {
-    const text = stripCaptionMarkup(body);
+    const lines = captionMarkupLines(body);
+    const text = normalizeCaptionText(lines);
     if (!text) {
       return cue;
     }
     const translation = translate(xmlCueTime(tag, attributes), text);
-    return translation && translation !== text ? `${open}${body}\n${translation}${close}` : cue;
+    return translation && translation !== text ? `${open}${reflowCaptionMarkup(body, lines)}\n${translation}${close}` : cue;
   });
   return merged === original ? null : merged;
 }
@@ -133,22 +175,29 @@ function getVttCue(block) {
     return null;
   }
   const seconds = cue[1].split(":").reduce((time, part) => time * 60 + Number(part), 0);
-  return { time: Math.round(seconds * 1000), newline: cue[2], text: stripCaptionMarkup(cue[3]) };
+  return { time: Math.round(seconds * 1000), newline: cue[2], body: cue[3] };
 }
 
 function mapVttCaptions(original, translate) {
   const separator = /((?:\r?\n[ \t]*){2,})/;
   const merged = original.split(separator).map((block) => {
     const cue = getVttCue(block);
-    if (!cue?.text) {
+    if (!cue) {
       return block;
     }
-    const translation = translate(cue.time, cue.text);
-    if (!translation || translation === cue.text) {
+    const lines = captionMarkupLines(cue.body);
+    const text = normalizeCaptionText(lines);
+    if (!text) {
       return block;
     }
-    const trailing = block.endsWith(cue.newline) ? cue.newline : "";
-    const content = trailing ? block.slice(0, -trailing.length) : block;
+    const translation = translate(cue.time, text);
+    if (!translation || translation === text) {
+      return block;
+    }
+    const trailing = cue.body.endsWith(cue.newline) ? cue.newline : "";
+    const head = block.slice(0, block.length - cue.body.length);
+    const body = trailing ? cue.body.slice(0, -trailing.length) : cue.body;
+    const content = head + reflowCaptionMarkup(body, lines);
     return `${content}${cue.newline}${translation}${trailing}`;
   }).join("");
   return merged === original ? null : merged;
@@ -332,7 +381,7 @@ function handleResponse() {
         if (values) {
           values.forEach((value, index) => {
             if (typeof value === "string") {
-              const text = value.replace(/\s+/g, " ").trim();
+              const text = normalizeCaptionText(value);
               if (text && text !== batch[index]) {
                 translations.set(batch[index], text);
               }
